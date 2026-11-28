@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Descent — 10,935 m</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@300;500;700&family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm, awed, exact — a pilot's instrument panel on a real dive.
+   IDEA: a submersible's descent log: every number is computed live from the depth you're at.
+   PICTURE: full-screen WebGL ocean — light rays, marine snow, glowing jellies, a lit seafloor at the end.
+   COLOUR and TYPE: the sea's own ramp, turquoise to abyssal black, one bioluminescent cyan accent; Unbounded numerals, Manrope text.
+   LAYOUT: fixed HUD left, depth gauge right, log card bottom-left; scroll (or autopilot) drives the depth. */
+:root{color-scheme:dark;--ink:#eaf7fb;--dim:#9cc3cf;--glow:#5ff6ff;--glass:rgba(4,22,36,.52);--line:rgba(160,230,255,.18)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:auto}
+body{margin:0;background:#0a4f7a;color:var(--ink);font:16px/1.55 Manrope,system-ui,sans-serif;overflow-x:clip}
+#gl{position:fixed;inset:0;width:100vw;height:100vh;display:block;z-index:0}
+#track{position:relative;z-index:-1}
+.hud{position:fixed;z-index:2;pointer-events:none}
+.hud *{pointer-events:auto}
+header.hud{top:0;left:0;right:0;display:flex;align-items:center;gap:12px;padding:16px max(4vw,16px);flex-wrap:wrap}
+.brand{font:500 17px/1 Unbounded,sans-serif;letter-spacing:.01em;margin-right:auto;display:flex;align-items:center;gap:10px}
+.brand i{width:10px;height:10px;border-radius:50%;background:var(--glow);box-shadow:0 0 12px var(--glow);animation:pulse 2.4s infinite}
+@keyframes pulse{50%{opacity:.35}}
+button{font:600 15px Manrope,sans-serif;color:var(--ink);background:var(--glass);border:1px solid var(--line);border-radius:999px;min-height:44px;padding:0 18px;cursor:pointer;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);transition:background .2s,border-color .2s}
+button:hover{border-color:rgba(160,230,255,.5)}
+button:focus-visible{outline:2px solid var(--glow);outline-offset:2px}
+button.on{background:rgba(95,246,255,.16);border-color:var(--glow)}
+#readout{left:max(4vw,16px);top:clamp(84px,14vh,140px)}
+.depth{font:300 clamp(48px,9vw,112px)/1 Unbounded,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;text-shadow:0 2px 30px rgba(0,0,0,.35)}
+.depth small{font-size:.32em;font-weight:500;margin-left:.2em;color:var(--dim)}
+.zone{font:500 15px Unbounded,sans-serif;color:var(--glow);margin:10px 0 18px}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,auto));gap:10px}
+.stat{background:var(--glass);border:1px solid var(--line);border-radius:14px;padding:10px 14px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.stat b{display:block;font:500 19px/1.2 Unbounded,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stat span{font-size:13px;color:var(--dim);white-space:nowrap}
+#gauge{right:max(3vw,14px);top:96px;bottom:40px;width:64px}
+.rail{position:absolute;right:0;top:0;bottom:0;width:8px;border-radius:8px;overflow:hidden;background:rgba(255,255,255,.06)}
+.band{position:absolute;left:0;right:0}
+.tick{position:absolute;right:14px;transform:translateY(-50%);width:44px;height:22px;border:0;background:none;padding:0;min-height:0;border-radius:0;backdrop-filter:none;-webkit-backdrop-filter:none;display:flex;align-items:center;justify-content:flex-end}
+.tick::after{content:"";width:12px;height:2px;background:rgba(220,245,255,.55);border-radius:2px}
+.tick:hover::after,.tick.cur::after{width:22px;background:var(--glow)}
+.mark{position:absolute;right:-6px;width:20px;height:20px;border-radius:50%;transform:translateY(-50%);background:var(--glow);box-shadow:0 0 18px var(--glow),0 0 0 5px rgba(95,246,255,.18)}
+.glabel{position:absolute;right:16px;font-size:13px;color:var(--dim);white-space:nowrap;transform:translateY(-50%)}
+#cards{left:max(4vw,16px);bottom:max(4vh,18px);width:min(520px,calc(100vw - 120px));height:300px}
+.card{position:absolute;left:0;right:0;bottom:0;background:var(--glass);border:1px solid var(--line);border-radius:22px;padding:22px 24px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);opacity:0;will-change:opacity,transform;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+.card .d{font:500 14px Unbounded,sans-serif;color:var(--glow);white-space:nowrap}
+.card h2{font:700 clamp(24px,3.2vw,34px)/1.08 Unbounded,sans-serif;margin:8px 0 10px;text-wrap:balance}
+.card p{margin:0;color:#d4ecf3;max-width:62ch}
+.card .note{font-size:13px;color:var(--dim);margin-top:12px}
+.card .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+#hint{left:50%;bottom:16px;transform:translateX(-50%);font-size:13px;color:var(--dim);transition:opacity .6s}
+@media(max-width:700px){
+  #readout{top:72px}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .stat.z3{display:none}
+  #gauge{width:40px;top:80px;bottom:330px}
+  .glabel{display:none}
+  #cards{width:calc(100vw - 32px);height:310px}
+  .card{padding:18px}
+  #hint{display:none}
+}
+@media(max-height:620px) and (min-width:701px){#cards{height:240px}.card p{font-size:15px}}
+@media(prefers-reduced-motion:reduce){.brand i{animation:none}}
+</style>
+</head>
+<body>
+<canvas id="gl" aria-hidden="true"></canvas>
+<div id="track"></div>
+
+<header class="hud">
+  <div class="brand"><i></i>The Descent</div>
+  <button id="auto" aria-pressed="false">Autopilot</button>
+  <button id="units" aria-label="Switch units">Metric</button>
+</header>
+
+<section class="hud" id="readout" aria-live="polite">
+  <div class="depth"><span id="dv">0</span><small id="du">m</small></div>
+  <div class="zone" id="zone">Sunlight zone</div>
+  <div class="stats">
+    <div class="stat"><b id="pv">1.0</b><span id="pu">atmospheres</span></div>
+    <div class="stat"><b id="tv">28.0°</b><span>water temp</span></div>
+    <div class="stat z3"><b id="lv">100%</b><span>sunlight left</span></div>
+  </div>
+</section>
+
+<nav class="hud" id="gauge" aria-label="Depth gauge"><div class="rail" id="rail"></div></nav>
+<section class="hud" id="cards"></section>
+<div class="hud" id="hint">Scroll to descend · arrow keys jump between stops</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const MAX = 10935;
+const STOPS = [
+ {d:0, t:"Ten kilometres straight down", p:"A dive from the sea surface to the deepest point on Earth — the Challenger Deep in the Mariana Trench. Every reading on screen is computed live from your depth.", n:"Autopilot starts in a moment. Scroll, swipe or press a key to take the controls."},
+ {d:40, t:"Recreational diving limit", p:"40 m (130 ft) is the deepest that recreational scuba training goes. The pressure is already five times what you feel on land, and reds and oranges have been filtered out of the light."},
+ {d:200, t:"End of the sunlight zone", p:"Only about 1% of surface light reaches this far in clear water. Below here there is too little light for photosynthesis — the plants of the sea stay above you."},
+ {d:332, t:"Deepest scuba dive ever", p:"Ahmed Gabr reached 332 m in the Red Sea in 2014, the record for open-circuit scuba. Going down took minutes; coming back up slowly enough to avoid decompression sickness took around 14 hours."},
+ {d:600, t:"The twilight zone", p:"Every night, trillions of fish, squid and krill rise from these depths to feed near the surface and sink back before dawn — the largest animal migration on the planet, repeated daily."},
+ {d:1000, t:"The midnight zone", p:"Sunlight is gone. The only light down here is made by animals: in surveys of the open water column, about three-quarters of the animals seen were bioluminescent (Martini & Haddock, 2017)."},
+ {d:2992, t:"Deepest dive by a mammal", p:"Cuvier's beaked whales tagged off southern California were recorded diving to 2,992 m, and holding a single breath for up to 137 minutes (Schorr et al., 2014)."},
+ {d:3700, t:"The average ocean depth", p:"The ocean is roughly 3.7 km deep on average. Water at this depth is near 2 °C everywhere on Earth, and the pressure is more than 360 times that at the surface."},
+ {d:3800, t:"RMS Titanic", p:"The wreck rests about 3,800 m down in the North Atlantic. It sank in 1912 and was not found until 1985 — the deep ocean is that hard to search."},
+ {d:4000, t:"The abyss", p:"The abyssal zone begins. Abyssal plains, blanketed in fine sediment, are among the flattest, least explored surfaces on the planet."},
+ {d:6000, t:"The hadal zone", p:"Named after Hades. Below 6,000 m the ocean exists only inside deep trenches, carved where one tectonic plate dives beneath another."},
+ {d:8336, t:"Deepest fish ever filmed", p:"A snailfish was filmed at 8,336 m in the Izu–Ogasawara Trench in 2022. Scientists think about 8,200–8,400 m is close to the limit at which fish can survive."},
+ {d:8849, t:"Mount Everest, for scale", p:"Everest is 8,849 m tall. Stand it on the floor of the Challenger Deep and its summit would still be more than 2 km beneath the waves."},
+ {d:10935, t:"The Challenger Deep", p:"The bottom: about 10,935 m. In 1960 Jacques Piccard and Don Walsh reached it in the bathyscaphe Trieste. The water presses down with roughly 1,086 bar — around 15,750 pounds on every square inch.", n:"Temperatures follow a typical western-Pacific profile; pressure and light are modelled from depth. Designed & built by Vadym Rogynskyi.", end:true}
+];
+const N = STOPS.length;
+const ZONES = [
+ {a:0,b:200,name:"Sunlight zone · epipelagic",c:"#2fb3c9"},
+ {a:200,b:1000,name:"Twilight zone · mesopelagic",c:"#0f5d8a"},
+ {a:1000,b:4000,name:"Midnight zone · bathypelagic",c:"#0a2b52"},
+ {a:4000,b:6000,name:"The abyss · abyssopelagic",c:"#08183a"},
+ {a:6000,b:MAX,name:"The trenches · hadopelagic",c:"#14093a"}
+];
+const TEMP = [[0,28],[50,27],[150,22],[300,13],[500,8.5],[1000,4.5],[2000,2.4],[4000,1.6],[6000,1.5],[MAX,2.4]];
+const COL = [[0,0x2fb3c9],[40,0x1388ab],[200,0x0a4f7a],[1000,0x05203e],[4000,0x020a18],[MAX,0x01040b]];
+const $ = id => document.getElementById(id);
+const clamp = (x,a,b) => Math.max(a,Math.min(b,x));
+const sm = (a,b,x) => { const t=clamp((x-a)/(b-a),0,1); return t*t*(3-2*t); };
+const lerpTab = (tab,x) => { for(let i=0;i<tab.length-1;i++){ if(x<=tab[i+1][0]){ const t=(x-tab[i][0])/(tab[i+1][0]-tab[i][0]); return tab[i][1]+(tab[i+1][1]-tab[i][1])*t; } } return tab[tab.length-1][1]; };
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- DOM ---------- */
+$('track').style.height = `calc(${(N-1)*90}vh + 100vh)`;
+const fmtD = d => unit==='m' ? Math.round(d).toLocaleString('en-US') : Math.round(d*3.28084).toLocaleString('en-US');
+$('cards').innerHTML = STOPS.map((s,i)=>`<article class="card" id="c${i}">
+  <div class="d">${s.d.toLocaleString('en-US')} m · ${Math.round(s.d*3.28084).toLocaleString('en-US')} ft</div>
+  <h2>${s.t}</h2><p>${s.p}</p>${s.n?`<p class="note">${s.n}</p>`:''}
+  ${i===0?'<div class="row"><button data-go="1">Begin the dive</button></div>':''}
+  ${s.end?'<div class="row"><button data-go="0">Resurface</button><button data-go="5">Back to the midnight zone</button></div>':''}
+</article>`).join('');
+const cards = STOPS.map((_,i)=>$('c'+i));
+const rail = $('rail');
+rail.innerHTML = ZONES.map(z=>`<div class="band" style="top:${z.a/MAX*100}%;height:${(z.b-z.a)/MAX*100}%;background:${z.c}"></div>`).join('');
+const gauge = $('gauge');
+gauge.insertAdjacentHTML('beforeend', STOPS.map((s,i)=>`<button class="tick" data-go="${i}" style="top:${s.d/MAX*100}%" aria-label="Go to ${s.t}, ${s.d} metres"></button>`).join('')
+  + [0,2000,4000,6000,8000,10000].map(v=>`<div class="glabel" style="top:${v/MAX*100}%;right:62px">${(v/1000)}k</div>`).join('')
+  + '<div class="mark" id="mark"></div>');
+const ticks = [...gauge.querySelectorAll('.tick')];
+
+/* ---------- state ---------- */
+let unit='m', fT=0, fS=0, prevF=0, auto=false, touched=false;
+const maxScroll = () => Math.max(1, document.documentElement.scrollHeight - innerHeight);
+const depthAt = f => { f=clamp(f,0,N-1); const i=Math.min(Math.floor(f),N-2), t=f-i; return STOPS[i].d+(STOPS[i+1].d-STOPS[i].d)*t; };
+const setAuto = v => { auto=v; $('auto').classList.toggle('on',v); $('auto').setAttribute('aria-pressed',v); $('auto').textContent = v?'Autopilot on':'Autopilot'; if(v&&fT>=N-1.01) fT=0; };
+const goTo = i => { setAuto(false); touched=true; scrollTo({top:i/(N-1)*maxScroll(),behavior:reduce?'auto':'smooth'}); };
+document.addEventListener('click', e => { const b=e.target.closest('[data-go]'); if(b){ const i=+b.dataset.go; if(i===1&&fS<0.5){ fT=fS; setAuto(true); touched=true; } else goTo(i); } });
+$('auto').onclick = () => { touched=true; if(!auto) fT=fS; setAuto(!auto); };
+$('units').onclick = () => { unit = unit==='m'?'ft':'m'; $('units').textContent = unit==='m'?'Metric':'Imperial'; };
+const takeOver = () => { touched=true; if(auto) setAuto(false); };
+addEventListener('wheel', takeOver, {passive:true});
+addEventListener('touchstart', takeOver, {passive:true});
+addEventListener('keydown', e => {
+  if(e.target.tagName==='BUTTON' && (e.key===' '||e.key==='Enter')) return;
+  const cur=Math.round(fS);
+  if(['ArrowDown','PageDown',' '].includes(e.key)){ e.preventDefault(); goTo(Math.min(N-1,cur+1)); }
+  else if(['ArrowUp','PageUp'].includes(e.key)){ e.preventDefault(); goTo(Math.max(0,cur-1)); }
+  else if(e.key==='Home') goTo(0); else if(e.key==='End') goTo(N-1); else takeOver();
+});
+if(!reduce) setTimeout(()=>{ if(!touched && scrollY<10){ fT=0; setAuto(true); } }, 3500);
+
+/* ---------- HUD ---------- */
+let lastKey='';
+function hud(d){
+  const bar = 1.01325 + d*0.0992;
+  const temp = lerpTab(TEMP,d);
+  const light = 100*Math.exp(-d/43);
+  const z = ZONES.find(z=>d<z.b) || ZONES[ZONES.length-1];
+  const p = unit==='m' ? (bar/1.01325) : bar*14.5038;
+  const key = [Math.round(d),unit].join();
+  if(key===lastKey) return; lastKey=key;
+  $('dv').textContent = fmtD(d); $('du').textContent = unit;
+  $('pv').textContent = p<100 ? p.toFixed(1) : Math.round(p).toLocaleString('en-US');
+  $('pu').textContent = unit==='m' ? 'atmospheres' : 'psi';
+  $('tv').textContent = (unit==='m' ? temp.toFixed(1)+'°C' : (temp*9/5+32).toFixed(1)+'°F');
+  $('lv').textContent = light>=1 ? light.toFixed(0)+'%' : light>=0.001 ? light.toFixed(3)+'%' : '0%';
+  $('zone').textContent = z.name;
+  $('mark').style.top = (d/MAX*100)+'%';
+}
+
+/* ---------- 3D ---------- */
+let R=null, scene, cam, snow, sparks, rays=[], surf, floor, head, jellies=[], fog;
+try{
+  R = new THREE.WebGLRenderer({canvas:$('gl'), antialias:true});
+  R.setPixelRatio(Math.min(devicePixelRatio,2));
+  scene = new THREE.Scene();
+  fog = new THREE.FogExp2(0x2fb3c9, 0.02); scene.fog = fog;
+  cam = new THREE.PerspectiveCamera(62, 1, 0.1, 400);
+  scene.add(cam);
+  const tex = (w,h,draw) => { const c=document.createElement('canvas'); c.width=w; c.height=h; draw(c.getContext('2d'),w,h); const t=new THREE.CanvasTexture(c); return t; };
+  const dot = tex(64,64,(g,w)=>{ const r=g.createRadialGradient(32,32,0,32,32,32); r.addColorStop(0,'rgba(255,255,255,1)'); r.addColorStop(.35,'rgba(255,255,255,.55)'); r.addColorStop(1,'rgba(255,255,255,0)'); g.fillStyle=r; g.fillRect(0,0,w,w); });
+  const makePts = (count, spread, size, color) => {
+    const g=new THREE.BufferGeometry(), a=new Float32Array(count*3);
+    for(let i=0;i<count;i++){ a[i*3]=(Math.random()-.5)*spread; a[i*3+1]=(Math.random()-.5)*spread; a[i*3+2]=-Math.random()*spread*1.4+6; }
+    g.setAttribute('position', new THREE.BufferAttribute(a,3));
+    const m=new THREE.PointsMaterial({size, map:dot, color, transparent:true, depthWrite:false, blending:THREE.AdditiveBlending, opacity:.8});
+    const p=new THREE.Points(g,m); scene.add(p); return p;
+  };
+  snow = makePts(innerWidth<700?1600:3200, 60, .22, 0xdff6ff);
+  sparks = makePts(420, 60, .55, 0x5ff6ff); sparks.material.opacity=0;
+  // light rays
+  const rayTex = tex(128,512,(g,w,h)=>{ const l=g.createLinearGradient(0,0,w,0); l.addColorStop(0,'rgba(255,255,255,0)'); l.addColorStop(.5,'rgba(255,255,255,1)'); l.addColorStop(1,'rgba(255,255,255,0)'); g.fillStyle=l; g.fillRect(0,0,w,h); const v=g.createLinearGradient(0,0,0,h); v.addColorStop(0,'rgba(0,0,0,0)'); v.addColorStop(1,'rgba(0,0,0,1)'); g.globalCompositeOperation='destination-out'; g.fillStyle=v; g.fillRect(0,0,w,h); });
+  for(let i=0;i<9;i++){
+    const m=new THREE.Mesh(new THREE.PlaneGeometry(3+Math.random()*4, 70), new THREE.MeshBasicMaterial({map:rayTex, color:0xd9fbff, transparent:true, opacity:.2, depthWrite:false, blending:THREE.AdditiveBlending, side:THREE.DoubleSide, fog:false}));
+    m.position.set((Math.random()-.5)*50, 8, -10-Math.random()*40); m.rotation.z=(Math.random()-.5)*.35; m.userData.s=Math.random()*6.28;
+    scene.add(m); rays.push(m);
+  }
+  // water surface seen from below
+  const caus = tex(256,256,(g,w)=>{ g.fillStyle='#0b6d8c'; g.fillRect(0,0,w,w); g.strokeStyle='rgba(220,255,255,.55)'; g.lineWidth=2.2; for(let i=0;i<70;i++){ g.beginPath(); const x=Math.random()*w,y=Math.random()*w,r=8+Math.random()*26; g.ellipse(x,y,r,r*.6,Math.random()*3,0,6.28); g.stroke(); } });
+  caus.wrapS=caus.wrapT=THREE.RepeatWrapping; caus.repeat.set(6,6);
+  surf = new THREE.Mesh(new THREE.PlaneGeometry(300,300), new THREE.MeshBasicMaterial({map:caus, color:0x9ff3ff, transparent:true, opacity:1, side:THREE.DoubleSide, fog:false}));
+  surf.rotation.x=Math.PI/2; scene.add(surf);
+  // jellyfish
+  const bellG = new THREE.SphereGeometry(1, 28, 14, 0, Math.PI*2, 0, Math.PI/2);
+  const hues=[0x5ff6ff,0x8a7dff,0xff6fd8,0x63ffb4];
+  for(let i=0;i<16;i++){
+    const c=hues[i%4], grp=new THREE.Group();
+    const mat=new THREE.MeshBasicMaterial({color:c, transparent:true, opacity:.35, depthWrite:false, blending:THREE.AdditiveBlending, side:THREE.DoubleSide, wireframe:i%2===0});
+    grp.add(new THREE.Mesh(bellG, mat));
+    const lm=new THREE.LineBasicMaterial({color:c, transparent:true, opacity:.3, blending:THREE.AdditiveBlending});
+    for(let k=0;k<7;k++){ const pts=[]; const a=k/7*6.28; for(let j=0;j<12;j++) pts.push(new THREE.Vector3(Math.cos(a)*.6, -j*.32, Math.sin(a)*.6)); const L=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), lm); L.userData.a=a; grp.add(L); }
+    const s=.6+Math.random()*1.3; grp.scale.set(s,s,s);
+    grp.position.set((Math.random()-.5)*36, (Math.random()-.5)*20, -8-Math.random()*40);
+    grp.userData={ph:Math.random()*6.28, sp:.6+Math.random()*.8, mats:[mat,lm], dx:(Math.random()-.5)*.4};
+    scene.add(grp); jellies.push(grp);
+  }
+  // seafloor
+  const fg = new THREE.PlaneGeometry(240,240,140,140); fg.rotateX(-Math.PI/2);
+  const pa = fg.attributes.position;
+  for(let i=0;i<pa.count;i++){ const x=pa.getX(i), z=pa.getZ(i); pa.setY(i, Math.sin(x*.07)*3+Math.cos(z*.05)*4+Math.sin((x+z)*.16)*1.1+Math.sin(x*.5+z*.3)*.25+(Math.random()-.5)*.25); }
+  fg.computeVertexNormals();
+  floor = new THREE.Mesh(fg, new THREE.MeshLambertMaterial({color:0x8a8577}));
+  scene.add(floor);
+  scene.add(new THREE.AmbientLight(0x123045, .35));
+  head = new THREE.SpotLight(0xe8f6ff, 0, 140, .55, .45, 1.2);
+  head.position.set(0,0,0); cam.add(head); cam.add(head.target); head.target.position.set(0,-6,-20);
+}catch(err){ R=null; }
+
+function resize(){ if(!R) return; R.setSize(innerWidth, innerHeight, false); cam.aspect=innerWidth/innerHeight; cam.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+let mx=0,my=0; addEventListener('pointermove', e=>{ mx=e.clientX/innerWidth-.5; my=e.clientY/innerHeight-.5; });
+
+const cA=new THREE.Color(), cB=new THREE.Color();
+function waterColor(d, out){ for(let i=0;i<COL.length-1;i++){ if(d<=COL[i+1][0]){ const t=(d-COL[i][0])/(COL[i+1][0]-COL[i][0]); cA.setHex(COL[i][1]); cB.setHex(COL[i+1][1]); return out.copy(cA).lerp(cB,t); } } return out.setHex(COL[COL.length-1][1]); }
+const wc = new THREE.Color();
+
+/* ---------- loop ---------- */
+let last=performance.now(), time=0;
+function frame(now){
+  const dt=Math.min(.05,(now-last)/1000); last=now; time+=dt;
+  if(auto){
+    const fr=fT%1, sp=.03+.36*Math.sin(Math.PI*fr)**2;
+    fT=Math.min(N-1, fT+sp*dt);
+    scrollTo(0, fT/(N-1)*maxScroll());
+    if(fT>=N-1) setAuto(false);
+  } else fT = scrollY/maxScroll()*(N-1);
+  fS += (fT-fS)*Math.min(1, dt*(reduce?20:5));
+  const d = depthAt(fS);
+  hud(d);
+  // cards
+  const cur=Math.round(fS);
+  cards.forEach((c,i)=>{ const k=Math.abs(fS-i), o=clamp(1-k*2.6,0,1); c.style.opacity=o; c.style.transform=`translateY(${(fS-i)*-60}px)`; c.style.pointerEvents=o>.5?'auto':'none'; c.style.visibility=o>0?'visible':'hidden'; });
+  ticks.forEach((t,i)=>t.classList.toggle('cur',i===cur));
+  $('hint').style.opacity = fS<.3 ? 1 : 0;
+  waterColor(d, wc);
+  document.body.style.background = '#'+wc.getHexString();
+  if(R){
+    const vf=(fS-prevF)/Math.max(dt,1e-4); prevF=fS;
+    R.setClearColor(wc); fog.color.copy(wc);
+    fog.density = .018 + .03*sm(0,1000,d) - .012*sm(10500,MAX,d);
+    // camera
+    const look = fS<1 ? .6*(1-sm(0,1,fS)) - .05 : -.05 - .32*sm(N-2.4,N-1,fS);
+    cam.rotation.x += ((look + my*-.08) - cam.rotation.x)*Math.min(1,dt*3);
+    cam.rotation.y += ((mx*-.12) - cam.rotation.y)*Math.min(1,dt*3);
+    // marine snow drifts up as we sink
+    const rise = clamp(.25 + vf*30, -40, 60)*(reduce?.3:1);
+    [snow,sparks].forEach((P,pi)=>{ const a=P.geometry.attributes.position.array; for(let i=1;i<a.length;i+=3){ a[i]+=rise*dt*(pi?0.7:1); if(a[i]>30)a[i]-=60; else if(a[i]<-30)a[i]+=60; } P.geometry.attributes.position.needsUpdate=true; });
+    snow.material.color.setHSL(.53, .5, .65 - .35*sm(200,3000,d));
+    snow.material.opacity = .75 - .25*sm(1000,4000,d) + .2*sm(9000,MAX,d)*head.intensity;
+    sparks.material.opacity = sm(650,1600,d)*(.55+.45*Math.sin(time*2.3));
+    rays.forEach(r=>{ r.material.opacity = .22*Math.exp(-d/70)*(.7+.3*Math.sin(time*.8+r.userData.s)); r.rotation.z += Math.sin(time*.3+r.userData.s)*.0006; r.visible=r.material.opacity>.002; });
+    surf.position.y = 7 + d*.45; surf.material.opacity = Math.exp(-d/18); surf.visible = d<120;
+    surf.material.map.offset.set(time*.012, time*.008);
+    const jv = sm(450,1100,d)*(1-sm(5200,7500,d));
+    jellies.forEach((j,i)=>{ const u=j.userData, pulse=Math.sin(time*u.sp*2+u.ph);
+      j.visible = jv>.01; if(!j.visible) return;
+      j.children[0].scale.set(1+pulse*.12, 1-pulse*.18, 1+pulse*.12);
+      j.position.y += (rise*.6 + .25 + pulse*.3)*dt; j.position.x += u.dx*dt;
+      if(j.position.y>16) j.position.y=-16; if(j.position.y<-16) j.position.y=16;
+      j.rotation.z = Math.sin(time*.4+u.ph)*.25;
+      for(let k=1;k<j.children.length;k++) j.children[k].rotation.y = Math.sin(time+u.ph+k)*.12;
+      u.mats[0].opacity = .42*jv*(.7+.3*pulse); u.mats[1].opacity = .3*jv;
+    });
+    floor.position.y = -9 - Math.max(0, MAX-d)*.06; floor.visible = floor.position.y > -150;
+    floor.position.z = -50;
+    head.intensity = 2.4*sm(700,2500,d);
+    R.render(scene, cam);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
